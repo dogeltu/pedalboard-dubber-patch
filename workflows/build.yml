@@ -1,0 +1,60 @@
+# Builds Dubber's patched pedalboard for Windows (each plug-in file scanned once per process).
+# GitHub ▸ Actions ▸ "Build patched pedalboard" ▸ Run workflow. The wheel is under the run's Artifacts.
+name: Build patched pedalboard
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "pedalboard version (a tag of spotify/pedalboard)"
+        default: "v0.9.26"
+        required: true
+
+jobs:
+  wheel:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10"]          # (Dubber's Python; add "3.11", … here for more wheels)
+    steps:
+      - name: This repository (the patch)
+        uses: actions/checkout@v4
+
+      - name: pedalboard's source
+        uses: actions/checkout@v4
+        with:
+          repository: spotify/pedalboard
+          ref: ${{ inputs.version }}
+          path: pedalboard-src
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Patch
+        run: python patch_pedalboard.py pedalboard-src
+
+      - name: Build tools
+        run: python -m pip install --upgrade pip setuptools wheel pybind11 numpy
+
+      - name: "Build the wheel (takes a while: JUCE is compiled)"
+        working-directory: pedalboard-src
+        env:
+          CI: "1"
+        run: python -m pip wheel . --no-deps --no-build-isolation -w ../dist -v
+
+      - name: "Check the wheel (installs, imports, carries the patch)"
+        shell: pwsh
+        run: |
+          $whl = (Get-ChildItem dist\*.whl | Select-Object -First 1).FullName
+          python -m pip install --no-deps $whl
+          cd $env:RUNNER_TEMP
+          python -c "import pedalboard, pedalboard.dubber_patch as d; print('pedalboard', pedalboard.__version__, 'scan cache:', d.SCAN_CACHE)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pedalboard-${{ inputs.version }}-dubber-py${{ matrix.python }}-win_amd64
+          path: dist/*.whl
